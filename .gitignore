@@ -3,3 +3,4 @@
 /packaging/aur/**/pkg
 /packaging/aur/**/*.pkg.tar.*
 /packaging/aur/**/*.tar.gz
+/packaging/aur/rpcstools-git/rpcstools/
