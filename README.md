@@ -34,8 +34,8 @@ yay -S rpcstools
 Push a version tag that matches `Cargo.toml`:
 
 ```text
-git tag v0.1.1
-git push origin v0.1.1
+git tag v0.1.3
+git push origin v0.1.3
 ```
 
 GitHub Actions tests the crate, publishes a GitHub Release with a Linux binary, and updates the `rpcstools` AUR package. Pushes to `main` update `rpcstools-git` with a pkgver from `git describe`.

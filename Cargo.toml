@@ -1,6 +1,6 @@
 [package]
 name = "rpcstools"
-version = "0.1.2"
+version = "0.1.3"
 edition = "2024"
 rust-version = "1.85"
 description = "Download and install official PS3 game updates for RPCS3"
