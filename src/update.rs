@@ -2,20 +2,26 @@ use std::fs::{self, File};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::thread;
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail, ensure};
-use indicatif::{ProgressBar, ProgressStyle};
+use indicatif::{MultiProgress, ProgressBar, ProgressStyle};
 use quick_xml::Reader;
 use quick_xml::events::Event;
 use reqwest::blocking::Client;
 use sha1::{Digest, Sha1};
 
-use crate::rpcs3::{Rpcs3Layout, discover_games, firmware_cert_path, locate_rpcs3};
-use crate::sony::fetch_https;
+use crate::rpcs3::{DiscoveredGame, Rpcs3Layout, discover_games, firmware_cert_path, locate_rpcs3};
+use crate::sony::SonyHttps;
 
 const PKG_DIGEST_TRAILER: usize = 0x20;
 const UPDATE_INDEX_URL: &str = "https://a0.ww.np.dl.playstation.net/tpl/np/{title}/{title}-ver.xml";
+const INDEX_JOBS: usize = 8;
+const DOWNLOAD_JOBS: usize = 4;
+const DOWNLOAD_ATTEMPTS: u32 = 4;
 
 #[derive(Debug)]
 pub struct UpdateRequest {
@@ -34,6 +40,11 @@ pub struct UpdatePackage {
     pub url: String,
 }
 
+struct TitlePlan {
+    game: DiscoveredGame,
+    packages: Vec<UpdatePackage>,
+}
+
 pub fn run_update(request: UpdateRequest) -> Result<()> {
     let layout = locate_rpcs3(request.rpcs3_dir.as_deref())?;
     let mut games = discover_games(&layout)?;
@@ -46,10 +57,12 @@ pub fn run_update(request: UpdateRequest) -> Result<()> {
         );
     }
 
-    let client = http_client()?;
-    if !(request.dry_run && std::env::var_os("RPCSTOOLS_INDEX_DIR").is_some()) {
-        ensure_firmware_cert(&layout)?;
-    }
+    let index_dir = std::env::var_os("RPCSTOOLS_INDEX_DIR").map(PathBuf::from);
+    let sony = if index_dir.is_some() {
+        None
+    } else {
+        Some(SonyHttps::new(&ensure_firmware_cert(&layout)?)?)
+    };
 
     let download_root = layout.config_dir.join("game_updates");
     let rpcs3_bin = if request.dry_run || request.download_only {
@@ -58,39 +71,53 @@ pub fn run_update(request: UpdateRequest) -> Result<()> {
         Some(find_rpcs3_bin(request.rpcs3_bin.as_deref(), &layout)?)
     };
 
-    for game in games {
-        let xml = fetch_index(&layout, &game.title_id)?;
+    let plans = map_parallel(&games, INDEX_JOBS, |game| {
+        let xml = fetch_index(index_dir.as_deref(), sony.as_ref(), &game.title_id)?;
         let packages = parse_titlepatch(&xml)
             .with_context(|| format!("failed to parse update index for {}", game.title_id))?;
-        let planned = packages_to_install(&packages, game.installed_version.as_deref());
-        if planned.is_empty() {
-            println!("{}: no updates needed", game.title_id);
+        Ok(TitlePlan {
+            packages: packages_to_install(&packages, game.installed_version.as_deref()),
+            game: game.clone(),
+        })
+    })?;
+
+    for plan in &plans {
+        if plan.packages.is_empty() {
+            println!("{}: no updates needed", plan.game.title_id);
             continue;
         }
-
-        println!("{}: {} package(s) to apply", game.title_id, planned.len());
-        for pkg in &planned {
+        println!(
+            "{}: {} package(s) to apply",
+            plan.game.title_id,
+            plan.packages.len()
+        );
+        for pkg in &plan.packages {
             println!("  {}  {} bytes", pkg.version, pkg.size);
         }
+    }
 
-        if request.dry_run {
-            continue;
-        }
+    if request.dry_run {
+        return Ok(());
+    }
 
-        let title_dir = download_root.join(&game.title_id);
-        fs::create_dir_all(&title_dir)
-            .with_context(|| format!("failed to create {}", title_dir.display()))?;
+    let pending: Vec<&TitlePlan> = plans
+        .iter()
+        .filter(|plan| !plan.packages.is_empty())
+        .collect();
+    if pending.is_empty() {
+        return Ok(());
+    }
 
-        for pkg in planned {
-            let dest = title_dir.join(pkg_filename(&pkg.url)?);
-            if !local_pkg_valid(&dest, &pkg)? {
-                download_pkg(&client, &pkg, &dest)?;
-            } else {
-                println!("  already downloaded {}", dest.display());
-            }
+    let client = http_client()?;
+    let progress = MultiProgress::new();
+    let downloaded = map_parallel(&pending, DOWNLOAD_JOBS, |plan| {
+        download_title(&client, &progress, &download_root, plan)
+    })?;
 
-            if let Some(bin) = &rpcs3_bin {
-                install_pkg(bin, &dest)?;
+    if let Some(bin) = &rpcs3_bin {
+        for paths in downloaded {
+            for pkg in paths {
+                install_pkg(bin, &pkg)?;
             }
         }
     }
@@ -211,6 +238,7 @@ fn hex_sha1(bytes: &[u8]) -> String {
 
 fn http_client() -> Result<Client> {
     Client::builder()
+        .connect_timeout(Duration::from_secs(15))
         .timeout(Duration::from_secs(60 * 30))
         .build()
         .context("failed to build HTTP client")
@@ -226,9 +254,13 @@ fn ensure_firmware_cert(layout: &Rpcs3Layout) -> Result<PathBuf> {
     Ok(cert_path)
 }
 
-fn fetch_index(layout: &Rpcs3Layout, title_id: &str) -> Result<String> {
-    if let Some(dir) = std::env::var_os("RPCSTOOLS_INDEX_DIR") {
-        let path = PathBuf::from(dir).join(format!("{title_id}-ver.xml"));
+fn fetch_index(
+    index_dir: Option<&Path>,
+    sony: Option<&SonyHttps>,
+    title_id: &str,
+) -> Result<String> {
+    if let Some(dir) = index_dir {
+        let path = dir.join(format!("{title_id}-ver.xml"));
         if path.is_file() {
             return fs::read_to_string(&path)
                 .with_context(|| format!("failed to read {}", path.display()));
@@ -236,9 +268,10 @@ fn fetch_index(layout: &Rpcs3Layout, title_id: &str) -> Result<String> {
         return Ok(String::new());
     }
 
-    let cert_path = ensure_firmware_cert(layout)?;
+    let sony = sony.context("Sony HTTPS client was not initialized")?;
     let url = UPDATE_INDEX_URL.replace("{title}", title_id);
-    let (status, body) = fetch_https(&url, &cert_path)
+    let (status, body) = sony
+        .get(&url)
         .with_context(|| format!("failed to fetch update index for {title_id}"))?;
     if status == 404 {
         return Ok(String::new());
@@ -250,6 +283,70 @@ fn fetch_index(layout: &Rpcs3Layout, title_id: &str) -> Result<String> {
     Ok(body)
 }
 
+fn download_title(
+    client: &Client,
+    progress: &MultiProgress,
+    download_root: &Path,
+    plan: &TitlePlan,
+) -> Result<Vec<PathBuf>> {
+    let title_dir = download_root.join(&plan.game.title_id);
+    fs::create_dir_all(&title_dir)
+        .with_context(|| format!("failed to create {}", title_dir.display()))?;
+
+    let mut paths = Vec::new();
+    for pkg in &plan.packages {
+        let dest = title_dir.join(pkg_filename(&pkg.url)?);
+        if local_pkg_valid(&dest, pkg)? {
+            println!("  already downloaded {}", dest.display());
+        } else {
+            download_pkg(client, progress, pkg, &dest)?;
+        }
+        paths.push(dest);
+    }
+    Ok(paths)
+}
+
+fn map_parallel<T, R, F>(items: &[T], jobs: usize, f: F) -> Result<Vec<R>>
+where
+    T: Sync,
+    R: Send,
+    F: Fn(&T) -> Result<R> + Sync,
+{
+    if items.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    let jobs = jobs.max(1).min(items.len());
+    let next = AtomicUsize::new(0);
+    let slots: Vec<Mutex<Option<Result<R>>>> = (0..items.len()).map(|_| Mutex::new(None)).collect();
+
+    thread::scope(|scope| {
+        for _ in 0..jobs {
+            scope.spawn(|| {
+                loop {
+                    let index = next.fetch_add(1, Ordering::Relaxed);
+                    if index >= items.len() {
+                        break;
+                    }
+                    let result = f(&items[index]);
+                    *slots[index]
+                        .lock()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(result);
+                }
+            });
+        }
+    });
+
+    slots
+        .into_iter()
+        .map(|slot| {
+            slot.into_inner()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .expect("parallel worker filled every slot")
+        })
+        .collect()
+}
+
 fn pkg_filename(url: &str) -> Result<String> {
     url.rsplit('/')
         .next()
@@ -258,7 +355,46 @@ fn pkg_filename(url: &str) -> Result<String> {
         .context("package URL has no filename")
 }
 
-fn download_pkg(client: &Client, pkg: &UpdatePackage, dest: &Path) -> Result<()> {
+fn download_pkg(
+    client: &Client,
+    progress: &MultiProgress,
+    pkg: &UpdatePackage,
+    dest: &Path,
+) -> Result<()> {
+    let mut attempt = 1;
+    loop {
+        match download_pkg_once(client, progress, pkg, dest) {
+            Ok(()) => return Ok(()),
+            Err(err) if attempt < DOWNLOAD_ATTEMPTS && download_is_transient(&err) => {
+                thread::sleep(Duration::from_millis(200 * u64::from(attempt)));
+                attempt += 1;
+            }
+            Err(err) => return Err(err),
+        }
+    }
+}
+
+fn download_is_transient(err: &anyhow::Error) -> bool {
+    let text = format!("{err:#}").to_ascii_lowercase();
+    [
+        "connection reset",
+        "connection aborted",
+        "broken pipe",
+        "timed out",
+        "timeout",
+        "unexpected eof",
+        "temporarily unavailable",
+    ]
+    .iter()
+    .any(|needle| text.contains(needle))
+}
+
+fn download_pkg_once(
+    client: &Client,
+    progress: &MultiProgress,
+    pkg: &UpdatePackage,
+    dest: &Path,
+) -> Result<()> {
     let tmp = dest.with_extension("pkg.part");
     let mut response = client
         .get(&pkg.url)
@@ -271,7 +407,7 @@ fn download_pkg(client: &Client, pkg: &UpdatePackage, dest: &Path) -> Result<()>
         response.status()
     );
 
-    let pb = ProgressBar::new(pkg.size);
+    let pb = progress.add(ProgressBar::new(pkg.size));
     pb.set_style(
         ProgressStyle::with_template("{msg} [{bar:40}] {bytes}/{total_bytes}")
             .unwrap_or_else(|_| ProgressStyle::default_bar()),
@@ -413,5 +549,12 @@ mod tests {
         let expected = hex_sha1(&bytes);
         bytes.extend_from_slice(&[0u8; 32]);
         assert_eq!(pkg_digest(&bytes).unwrap(), expected);
+    }
+
+    #[test]
+    fn parallel_map_keeps_input_order() {
+        let items = [3, 1, 2];
+        let mapped = map_parallel(&items, 3, |n| Ok(n * 10)).unwrap();
+        assert_eq!(mapped, vec![30, 10, 20]);
     }
 }

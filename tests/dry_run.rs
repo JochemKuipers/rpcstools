@@ -15,7 +15,7 @@ fn dry_run_prints_planned_titles_without_network() {
     fs::create_dir_all(root.join("dev_flash").join("data").join("cert")).unwrap();
     fs::write(
         root.join("games.yml"),
-        "BLES01396: \"/roms/Dark Souls.iso\"\n",
+        "BLES01396: \"/roms/Dark Souls.iso\"\nBCES00511: \"/roms/Ratchet.iso\"\n",
     )
     .unwrap();
 
@@ -30,14 +30,7 @@ fn dry_run_prints_planned_titles_without_network() {
 
     let output = rpcstools()
         .env("RPCSTOOLS_INDEX_DIR", &index)
-        .args([
-            "update",
-            "--rpcs3-dir",
-            root.to_str().unwrap(),
-            "--title",
-            "BLES01396",
-            "--dry-run",
-        ])
+        .args(["update", "--rpcs3-dir", root.to_str().unwrap(), "--dry-run"])
         .output()
         .unwrap();
 
@@ -49,4 +42,5 @@ fn dry_run_prints_planned_titles_without_network() {
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert!(stdout.contains("BLES01396"));
     assert!(stdout.contains("01.09"));
+    assert!(stdout.contains("BCES00511: no updates needed"));
 }
