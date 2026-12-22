@@ -1,0 +1,27 @@
+# rpcstools
+
+CLI to find RPCS3 games, download official PS3 title updates, and install them into a current RPCS3 build.
+
+This is a Rust rewrite of [rodjun/rpcstools](https://github.com/rodjun/rpcstools). It is not affiliated with the RPCS3 team.
+
+## Features
+
+- Finds games from `games.yml` (including ISO paths), VFS `/games/`, `dev_hdd0/game`, and `dev_hdd0/disc`
+- Understands current RPCS3 layout: Linux/macOS config dirs, Windows `config/`, Flatpak, and relocated `vfs.yml` paths
+- Downloads official update PKGs from Sony and verifies size plus PackageDigest SHA-1
+- Installs updates in order with `rpcs3 --headless --installpkg`
+
+RPCS3 firmware must be installed so `dev_flash/data/cert/CA05.cer` can verify Sony's update index.
+
+## Usage
+
+```text
+rpcstools list [--rpcs3-dir DIR]
+rpcstools update [--rpcs3-dir DIR] [--rpcs3-bin PATH] [--title TITLEID] [--download-only] [--dry-run]
+```
+
+`update` downloads missing packages and installs them. `--download-only` fetches PKGs without installing. `--dry-run` prints the plan and writes nothing.
+
+## License
+
+MIT

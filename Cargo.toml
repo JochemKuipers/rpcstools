@@ -1,0 +1,24 @@
+[package]
+name = "rpcstools"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+description = "Download and install official PS3 game updates for RPCS3"
+license = "MIT"
+repository = "https://github.com/JochemKuipers/rpcstools"
+readme = "README.md"
+keywords = ["rpcs3", "ps3", "cli"]
+categories = ["command-line-utilities"]
+
+[dependencies]
+anyhow = "1"
+clap = { version = "4", features = ["derive"] }
+indicatif = "0.18"
+quick-xml = "0.38"
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "rustls-tls"] }
+serde = { version = "1", features = ["derive"] }
+serde_yaml = "0.9"
+sha1 = "0.10"
+
+[dev-dependencies]
+tempfile = "3"
