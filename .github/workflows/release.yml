@@ -67,12 +67,3 @@ jobs:
           commit_email: jochem@kuipers.cc
           ssh_private_key: ${{ secrets.AUR_SSH_PRIVATE_KEY }}
           commit_message: Update to ${{ github.ref_name }}
-      - name: Publish rpcstools-git
-        uses: KSXGitHub/github-actions-deploy-aur@v4.2.0
-        with:
-          pkgname: rpcstools-git
-          pkgbuild: packaging/aur/rpcstools-git/PKGBUILD
-          commit_username: Jochem Kuipers
-          commit_email: jochem@kuipers.cc
-          ssh_private_key: ${{ secrets.AUR_SSH_PRIVATE_KEY }}
-          commit_message: Update to ${{ github.ref_name }}

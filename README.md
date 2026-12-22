@@ -37,7 +37,7 @@ git tag v0.1.1
 git push origin v0.1.1
 ```
 
-GitHub Actions tests the crate, publishes a GitHub Release with a Linux binary, and updates the AUR packages.
+GitHub Actions tests the crate, publishes a GitHub Release with a Linux binary, and updates the `rpcstools` AUR package. Pushes to `main` update `rpcstools-git` with a pkgver from `git describe`.
 
 ## License
 

@@ -1,0 +1,40 @@
+name: AUR git
+
+on:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: aur-git
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install build dependencies
+        run: sudo apt-get update && sudo apt-get install -y pkg-config libssl-dev
+      - run: cargo test --locked
+      - name: Set rpcstools-git pkgver
+        id: pkgver
+        run: |
+          pkgver="$(git describe --long --tags --abbrev=7 | sed 's/^v//;s/\([^-]*-g\)/r\1/;s/-/./g')"
+          sed -i "s/^pkgver=.*/pkgver=${pkgver}/" packaging/aur/rpcstools-git/PKGBUILD
+          echo "pkgver=${pkgver}" >> "$GITHUB_OUTPUT"
+      - name: Publish rpcstools-git
+        uses: KSXGitHub/github-actions-deploy-aur@v4.2.0
+        with:
+          pkgname: rpcstools-git
+          pkgbuild: packaging/aur/rpcstools-git/PKGBUILD
+          commit_username: Jochem Kuipers
+          commit_email: jochem@kuipers.cc
+          ssh_private_key: ${{ secrets.AUR_SSH_PRIVATE_KEY }}
+          commit_message: Update to ${{ steps.pkgver.outputs.pkgver }}
