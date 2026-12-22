@@ -11,7 +11,7 @@ This is a Rust rewrite of [rodjun/rpcstools](https://github.com/rodjun/rpcstools
 - Downloads official update PKGs from Sony and verifies size plus PackageDigest SHA-1
 - Installs updates in order with `rpcs3 --headless --installpkg`
 
-RPCS3 firmware must be installed so `dev_flash/data/cert/CA05.cer` can verify Sony's update index.
+RPCS3 firmware must be installed so `dev_flash/data/cert/CA05.cer` can verify Sony's update index. The index host still uses a legacy SHA-1 certificate, so rpcstools pins that firmware CA instead of the public Web PKI.
 
 ## Usage
 
