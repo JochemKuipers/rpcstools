@@ -11,6 +11,6 @@ pkgbase = rpcstools
 	depends = openssl
 	optdepends = rpcs3: install downloaded game updates
 	source = rpcstools-0.1.1.tar.gz::https://github.com/JochemKuipers/rpcstools/archive/v0.1.1.tar.gz
-	sha256sums = 673246951a63dc11ff44ed585cf962a7814c2fee2b4d533b03be813db63f0f13
+	sha256sums = 86ae4a76d16c6835a15be11fec900045b30a75e05db166a56a50840d9704a4cf
 
 pkgname = rpcstools
