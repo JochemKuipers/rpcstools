@@ -17,10 +17,11 @@ RPCS3 firmware must be installed so `dev_flash/data/cert/CA05.cer` can verify So
 
 ```text
 rpcstools list [--rpcs3-dir DIR]
-rpcstools update [--rpcs3-dir DIR] [--rpcs3-bin PATH] [--title TITLEID] [--download-only] [--dry-run]
+rpcstools update [--rpcs3-dir DIR] [--rpcs3-bin PATH] [--title TITLEID] [--download-only] [--input DIR] [--output DIR] [--dry-run]
+rpcstools download --output DIR [--rpcs3-dir DIR] [--title TITLEID] [--dry-run]
 ```
 
-`update` downloads missing packages and installs them. `--download-only` fetches PKGs without installing. `--dry-run` prints the plan and writes nothing.
+`update` downloads missing packages and installs them. `--download-only` fetches PKGs without installing. `--input` reuses valid PKGs already stored under `DIR/TITLEID/`. Missing packages are downloaded, and `--output` saves those downloads under `DIR/TITLEID/`. `download` writes every official update PKG for each discovered game into that folder, including packages already covered by the installed version. `--dry-run` prints the plan and writes nothing.
 
 Arch users can install from the AUR:
 

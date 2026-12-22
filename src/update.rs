@@ -29,7 +29,10 @@ pub struct UpdateRequest {
     pub rpcs3_bin: Option<PathBuf>,
     pub title: Option<String>,
     pub download_only: bool,
+    pub input: Option<PathBuf>,
+    pub output: Option<PathBuf>,
     pub dry_run: bool,
+    pub all_packages: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -64,8 +67,19 @@ pub fn run_update(request: UpdateRequest) -> Result<()> {
         Some(SonyHttps::new(&ensure_firmware_cert(&layout)?)?)
     };
 
-    let download_root = layout.config_dir.join("game_updates");
-    let rpcs3_bin = if request.dry_run || request.download_only {
+    if let Some(input) = &request.input {
+        ensure!(
+            input.is_dir(),
+            "input folder not found at {}",
+            input.display()
+        );
+    }
+    let download_root = request
+        .output
+        .clone()
+        .unwrap_or_else(|| layout.config_dir.join("game_updates"));
+    let download_only = request.download_only || request.all_packages;
+    let rpcs3_bin = if request.dry_run || download_only {
         None
     } else {
         Some(find_rpcs3_bin(request.rpcs3_bin.as_deref(), &layout)?)
@@ -75,8 +89,13 @@ pub fn run_update(request: UpdateRequest) -> Result<()> {
         let xml = fetch_index(index_dir.as_deref(), sony.as_ref(), &game.title_id)?;
         let packages = parse_titlepatch(&xml)
             .with_context(|| format!("failed to parse update index for {}", game.title_id))?;
+        let packages = if request.all_packages {
+            packages
+        } else {
+            packages_to_install(&packages, game.installed_version.as_deref())
+        };
         Ok(TitlePlan {
-            packages: packages_to_install(&packages, game.installed_version.as_deref()),
+            packages,
             game: game.clone(),
         })
     })?;
@@ -86,8 +105,9 @@ pub fn run_update(request: UpdateRequest) -> Result<()> {
             println!("{}: no updates needed", plan.game.title_id);
             continue;
         }
+        let action = if download_only { "download" } else { "apply" };
         println!(
-            "{}: {} package(s) to apply",
+            "{}: {} package(s) to {action}",
             plan.game.title_id,
             plan.packages.len()
         );
@@ -111,7 +131,13 @@ pub fn run_update(request: UpdateRequest) -> Result<()> {
     let client = http_client()?;
     let progress = MultiProgress::new();
     let downloaded = map_parallel(&pending, DOWNLOAD_JOBS, |plan| {
-        download_title(&client, &progress, &download_root, plan)
+        download_title(
+            &client,
+            &progress,
+            request.input.as_deref(),
+            &download_root,
+            plan,
+        )
     })?;
 
     if let Some(bin) = &rpcs3_bin {
@@ -296,6 +322,7 @@ fn fetch_index(
 fn download_title(
     client: &Client,
     progress: &MultiProgress,
+    input_root: Option<&Path>,
     download_root: &Path,
     plan: &TitlePlan,
 ) -> Result<Vec<PathBuf>> {
@@ -305,7 +332,17 @@ fn download_title(
 
     let mut paths = Vec::new();
     for pkg in &plan.packages {
-        let dest = title_dir.join(pkg_filename(&pkg.url)?);
+        let filename = pkg_filename(&pkg.url)?;
+        if let Some(input_root) = input_root {
+            let cached = input_root.join(&plan.game.title_id).join(&filename);
+            if local_pkg_valid(&cached, pkg)? {
+                let _ = progress.println(format!("  already downloaded {}", cached.display()));
+                paths.push(cached);
+                continue;
+            }
+        }
+
+        let dest = title_dir.join(&filename);
         if local_pkg_valid(&dest, pkg)? {
             let _ = progress.println(format!("  already downloaded {}", dest.display()));
         } else {
