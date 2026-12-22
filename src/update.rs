@@ -1,7 +1,7 @@
 use std::fs::{self, File};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
@@ -115,11 +115,21 @@ pub fn run_update(request: UpdateRequest) -> Result<()> {
     })?;
 
     if let Some(bin) = &rpcs3_bin {
-        for paths in downloaded {
-            for pkg in paths {
-                install_pkg(bin, &pkg)?;
+        let mut failures = Vec::new();
+        for (plan, paths) in pending.iter().zip(downloaded) {
+            for (pkg, path) in plan.packages.iter().zip(paths) {
+                if let Err(err) = install_pkg(bin, &layout, &plan.game.title_id, pkg, &path) {
+                    eprintln!("  {err:#}");
+                    failures.push(format!("{} {}", plan.game.title_id, pkg.version));
+                    break;
+                }
             }
         }
+        ensure!(
+            failures.is_empty(),
+            "failed to install updates for {}",
+            failures.join(", ")
+        );
     }
 
     Ok(())
@@ -297,7 +307,7 @@ fn download_title(
     for pkg in &plan.packages {
         let dest = title_dir.join(pkg_filename(&pkg.url)?);
         if local_pkg_valid(&dest, pkg)? {
-            println!("  already downloaded {}", dest.display());
+            let _ = progress.println(format!("  already downloaded {}", dest.display()));
         } else {
             download_pkg(client, progress, pkg, &dest)?;
         }
@@ -409,7 +419,7 @@ fn download_pkg_once(
 
     let pb = progress.add(ProgressBar::new(pkg.size));
     pb.set_style(
-        ProgressStyle::with_template("{msg} [{bar:40}] {bytes}/{total_bytes}")
+        ProgressStyle::with_template("{msg:.42} [{bar:24}] {bytes}/{total_bytes}")
             .unwrap_or_else(|_| ProgressStyle::default_bar()),
     );
     pb.set_message(pkg_filename(&pkg.url)?);
@@ -462,7 +472,7 @@ fn download_pkg_once(
     );
 
     fs::rename(&tmp, dest).with_context(|| format!("failed to store {}", dest.display()))?;
-    println!("  downloaded {}", dest.display());
+    let _ = progress.println(format!("  downloaded {}", dest.display()));
     Ok(())
 }
 
@@ -500,20 +510,52 @@ fn find_in_path(name: &str) -> Option<PathBuf> {
         .find(|candidate| candidate.is_file())
 }
 
-fn install_pkg(rpcs3_bin: &Path, pkg: &Path) -> Result<()> {
-    println!("  installing {}", pkg.display());
-    let status = Command::new(rpcs3_bin)
+fn install_pkg(
+    rpcs3_bin: &Path,
+    layout: &Rpcs3Layout,
+    title_id: &str,
+    pkg: &UpdatePackage,
+    path: &Path,
+) -> Result<()> {
+    println!("  installing {}", path.display());
+    let output = Command::new(rpcs3_bin)
         .arg("--headless")
         .arg("--installpkg")
-        .arg(pkg)
-        .status()
+        .arg(path)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .output()
         .with_context(|| format!("failed to run {}", rpcs3_bin.display()))?;
-    ensure!(
-        status.success(),
-        "rpcs3 failed to install {} ({status})",
-        pkg.display()
+    if output.status.success() || installed_version_covers(layout, title_id, &pkg.version) {
+        println!("  installed {}", path.display());
+        return Ok(());
+    }
+    eprint!("{}", String::from_utf8_lossy(&output.stdout));
+    eprint!("{}", String::from_utf8_lossy(&output.stderr));
+    bail!(
+        "rpcs3 failed to install {} ({})",
+        path.display(),
+        output.status
     );
-    Ok(())
+}
+
+fn installed_version_covers(layout: &Rpcs3Layout, title_id: &str, version: &str) -> bool {
+    let sfo = layout
+        .hdd0_dir
+        .join("game")
+        .join(title_id)
+        .join("PARAM.SFO");
+    parse_sfo_installed_version(&sfo).is_some_and(|installed| version_ge(&installed, version))
+}
+
+fn parse_sfo_installed_version(path: &Path) -> Option<String> {
+    crate::sfo::parse_sfo_file(path)
+        .ok()
+        .and_then(|info| info.app_ver)
+}
+
+fn version_ge(left: &str, right: &str) -> bool {
+    parse_version(left) >= parse_version(right)
 }
 
 #[cfg(test)]
@@ -556,5 +598,12 @@ mod tests {
         let items = [3, 1, 2];
         let mapped = map_parallel(&items, 3, |n| Ok(n * 10)).unwrap();
         assert_eq!(mapped, vec![30, 10, 20]);
+    }
+
+    #[test]
+    fn installed_version_covers_equal_or_newer_app_ver() {
+        assert!(version_ge("01.11", "01.11"));
+        assert!(version_ge("01.11", "01.03"));
+        assert!(!version_ge("01.00", "01.03"));
     }
 }
