@@ -22,6 +22,23 @@ rpcstools update [--rpcs3-dir DIR] [--rpcs3-bin PATH] [--title TITLEID] [--downl
 
 `update` downloads missing packages and installs them. `--download-only` fetches PKGs without installing. `--dry-run` prints the plan and writes nothing.
 
+Arch users can install from the AUR:
+
+```text
+yay -S rpcstools
+```
+
+## Release
+
+Push a version tag that matches `Cargo.toml`:
+
+```text
+git tag v0.1.1
+git push origin v0.1.1
+```
+
+GitHub Actions tests the crate, publishes a GitHub Release with a Linux binary, and updates the AUR packages.
+
 ## License
 
 MIT
