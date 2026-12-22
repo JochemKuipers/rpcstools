@@ -29,7 +29,10 @@ pub fn parse_sfo(bytes: &[u8]) -> Result<SfoInfo> {
     let data_table_start = read_u32(bytes, 12)? as usize;
     let entry_count = read_u32(bytes, 16)? as usize;
     let index_end = 20 + entry_count * 16;
-    ensure!(bytes.len() >= index_end, "PARAM.SFO index table is truncated");
+    ensure!(
+        bytes.len() >= index_end,
+        "PARAM.SFO index table is truncated"
+    );
     ensure!(
         key_table_start <= bytes.len() && data_table_start <= bytes.len(),
         "PARAM.SFO tables are out of range"

@@ -5,10 +5,15 @@ use clap::{Parser, Subcommand};
 
 pub mod rpcs3;
 pub mod sfo;
+pub mod sony;
 pub mod update;
 
 #[derive(Debug, Parser)]
-#[command(name = "rpcstools", version, about = "Download and install official PS3 game updates for RPCS3")]
+#[command(
+    name = "rpcstools",
+    version,
+    about = "Download and install official PS3 game updates for RPCS3"
+)]
 pub struct Cli {
     #[command(subcommand)]
     pub command: Command,

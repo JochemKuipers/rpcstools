@@ -117,7 +117,11 @@ pub fn discover_games(layout: &Rpcs3Layout) -> Result<Vec<DiscoveredGame>> {
     Ok(games.into_values().collect())
 }
 
-fn insert_game(games: &mut BTreeMap<String, DiscoveredGame>, title_id: String, path: Option<PathBuf>) {
+fn insert_game(
+    games: &mut BTreeMap<String, DiscoveredGame>,
+    title_id: String,
+    path: Option<PathBuf>,
+) {
     games.entry(title_id.clone()).or_insert(DiscoveredGame {
         title_id,
         path,
@@ -151,7 +155,11 @@ fn scan_dir_for_games(dir: &Path, games: &mut BTreeMap<String, DiscoveredGame>) 
 }
 
 fn fill_installed_metadata(layout: &Rpcs3Layout, game: &mut DiscoveredGame) {
-    let installed = layout.hdd0_dir.join("game").join(&game.title_id).join("PARAM.SFO");
+    let installed = layout
+        .hdd0_dir
+        .join("game")
+        .join(&game.title_id)
+        .join("PARAM.SFO");
     if let Ok(info) = parse_sfo_file(&installed) {
         game.installed_version = info.app_ver.or(game.installed_version.take());
         game.title = info.title.or(game.title.take());
@@ -208,10 +216,9 @@ fn layout_from_root(root: &Path) -> Option<Rpcs3Layout> {
 fn split_config_and_data(root: &Path) -> Option<(PathBuf, PathBuf)> {
     if looks_like_config_dir(root) {
         let data_dir = if root.file_name().is_some_and(|name| name == "config")
-            && root
-                .parent()
-                .is_some_and(|parent| looks_like_data_dir(parent) || parent.join("dev_hdd0").is_dir())
-        {
+            && root.parent().is_some_and(|parent| {
+                looks_like_data_dir(parent) || parent.join("dev_hdd0").is_dir()
+            }) {
             root.parent().unwrap().to_path_buf()
         } else {
             root.to_path_buf()
@@ -301,7 +308,11 @@ fn default_roots() -> Vec<PathBuf> {
                 .join("config")
                 .join("rpcs3"),
         );
-        roots.push(home.join("Library").join("Application Support").join("rpcs3"));
+        roots.push(
+            home.join("Library")
+                .join("Application Support")
+                .join("rpcs3"),
+        );
     }
     if let Some(appdata) = std::env::var_os("RPCS3_CONFIG_DIR") {
         roots.push(PathBuf::from(appdata));
@@ -329,7 +340,11 @@ mod tests {
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent).unwrap();
         }
-        fs::write(path, crate::sfo::tests_support::encode(title_id, app_ver, title)).unwrap();
+        fs::write(
+            path,
+            crate::sfo::tests_support::encode(title_id, app_ver, title),
+        )
+        .unwrap();
     }
 
     fn fake_linux_tree() -> (TempDir, PathBuf) {
@@ -384,7 +399,10 @@ mod tests {
             "DARK SOULS",
         );
         write_sfo(
-            &games_dir.join("BLES00909").join("PS3_GAME").join("PARAM.SFO"),
+            &games_dir
+                .join("BLES00909")
+                .join("PS3_GAME")
+                .join("PARAM.SFO"),
             "BLES00909",
             "01.00",
             "Demon's Souls",
