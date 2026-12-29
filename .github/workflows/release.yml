@@ -57,6 +57,13 @@ jobs:
           sed -i "s/^pkgrel=.*/pkgrel=1/" packaging/aur/rpcstools/PKGBUILD
           curl -fsIL --retry 8 --retry-delay 5 --retry-all-errors \
             "https://github.com/JochemKuipers/rpcstools/archive/${GITHUB_REF_NAME}.tar.gz" >/dev/null
+      - name: Check .SRCINFO is in sync
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          if ! grep -qE "^[[:space:]]*pkgver = ${version}[[:space:]]*$" packaging/aur/rpcstools/.SRCINFO; then
+            echo "::error::.SRCINFO is out of sync with the tag. Regenerate it with: makepkg --printsrcinfo > packaging/aur/rpcstools/.SRCINFO"
+            exit 1
+          fi
       - name: Publish rpcstools
         uses: KSXGitHub/github-actions-deploy-aur@v4.2.0
         with:
